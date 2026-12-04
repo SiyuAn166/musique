@@ -11,6 +11,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.datasource.FileDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
@@ -125,8 +126,9 @@ class ExoPlayerEngine(
             // since another copy of the same file will not fix
             // them. The ViewModel's own one fresh-URL retry still
             // runs when every mirror is exhausted here.
+            val detail = errorDetail(error)
             if (error.errorCode in HTTP_ERROR_CODES && failover.hasUntried()) {
-                failover(reason = "error")
+                failover(reason = "error", detail = detail)
                 return
             }
             cancelStallCheck()
@@ -134,6 +136,7 @@ class ExoPlayerEngine(
                 PlaybackError(
                     message = error.message ?: "Playback error ${error.errorCode}",
                     isHttpFailure = error.errorCode in HTTP_ERROR_CODES,
+                    detail = detail,
                 ),
             )
         }
@@ -230,15 +233,39 @@ class ExoPlayerEngine(
      * mirror's host only, never the URL. No-op when the list is
      * exhausted; the caller reports the error then.
      */
-    private fun failover(reason: String) {
+    private fun failover(reason: String, detail: String = "") {
         val resumePositionMs = player.currentPosition.coerceAtLeast(0L)
         val next = failover.advance() ?: return
         MusiqueLog.i(
             TAG,
             "player failover reason=$reason attempt=${failover.attemptCount} " +
-                "host=${LogRedactor.hostOf(next)}",
+                "host=${LogRedactor.hostOf(next)}" +
+                if (detail.isNotEmpty()) " detail=$detail" else "",
         )
         startAttempt(next, playWhenReady = null, seekToMs = resumePositionMs)
+    }
+
+    /**
+     * The diagnostic core of a playback error for the log: the
+     * Media3 error code, the HTTP status when the failure was a
+     * bad status, and the innermost cause's class. The generic
+     * "Source error" message cannot tell a 403 from a DNS
+     * failure or a timeout; this can. Statuses and class names
+     * only: no URL, no message text.
+     */
+    private fun errorDetail(error: PlaybackException): String {
+        val parts = mutableListOf("code=${error.errorCode}")
+        var cause: Throwable? = error.cause
+        var innermost: Throwable? = null
+        while (cause != null) {
+            if (cause is HttpDataSource.InvalidResponseCodeException) {
+                parts += "status=${cause.responseCode}"
+            }
+            innermost = cause
+            cause = cause.cause
+        }
+        innermost?.let { parts += "cause=${it::class.simpleName}" }
+        return parts.joinToString(" ")
     }
 
     /**

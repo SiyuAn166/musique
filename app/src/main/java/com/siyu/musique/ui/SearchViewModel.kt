@@ -666,7 +666,8 @@ class SearchViewModel(
                 logger.e(
                     TAG,
                     "player error intent=$playIntent http=${error.isHttpFailure} " +
-                        "message=${error.message}",
+                        "message=${error.message}" +
+                        if (error.detail.isNotEmpty()) " detail=${error.detail}" else "",
                 )
                 val localRecord = playingLocalRecord
                 if (!refetchedForIntent && (error.isHttpFailure || localRecord != null)) {

@@ -302,6 +302,30 @@ class SearchViewModelStep3Test {
         }
 
     @Test
+    fun `a player error logs its diagnostic detail next to the message`() =
+        runTest(testDispatcher) {
+            val buffer = LogBuffer(capacity = 50, clock = { 1000L })
+            val engine = FakePlayerEngine()
+            val vm = viewModel(ScriptedRepository(), engine, MusiqueLogger(buffer))
+            vm.play(track())
+            advanceUntilIdle()
+            engine.emitError(
+                PlaybackError(
+                    "Source error",
+                    isHttpFailure = false,
+                    detail = "code=3003 status=403",
+                ),
+            )
+            advanceUntilIdle()
+            val messages = buffer.lines().map { it.message }
+            assertTrue(
+                messages.any {
+                    it.contains("player error") && it.contains("detail=code=3003 status=403")
+                },
+            )
+        }
+
+    @Test
     fun `a stale resolve for an older tap is discarded`() = runTest(testDispatcher) {
         val gate = CompletableDeferred<Unit>()
         val repository = ScriptedRepository()

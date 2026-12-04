@@ -4,9 +4,16 @@ package com.siyu.musique.player
  * A playback failure reported by the engine. [isHttpFailure] is true
  * for network/HTTP failures (bad status, connection failure, timeout),
  * which are worth one fresh-URL retry; decode and other failures are
- * not retried.
+ * not retried. [detail] is diagnostics for the log only (Media3 error
+ * code, HTTP status, cause class): it never reaches the UI, because
+ * the generic "Source error" message cannot tell a 403 from a DNS
+ * failure and the log has to.
  */
-data class PlaybackError(val message: String, val isHttpFailure: Boolean)
+data class PlaybackError(
+    val message: String,
+    val isHttpFailure: Boolean,
+    val detail: String = "",
+)
 
 /**
  * The song info the engine attaches to the media item, so the
