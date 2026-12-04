@@ -60,8 +60,10 @@ object PlayerHolder {
             CacheDataSource.Factory()
                 .setCache(audioCache(appContext))
                 .setUpstreamDataSourceFactory(
-                    DefaultHttpDataSource.Factory()
-                        .setDefaultRequestProperties(REQUEST_HEADERS),
+                    RangeForcingDataSource.Factory(
+                        DefaultHttpDataSource.Factory()
+                            .setDefaultRequestProperties(REQUEST_HEADERS),
+                    ),
                 )
                 .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR),
         )
@@ -94,6 +96,8 @@ object PlayerHolder {
     /**
      * The CDN answers 403 without these. Same desktop Firefox
      * User-Agent as the API client, same bilibili.com Referer.
+     * It also rejects requests carrying no Range header at all;
+     * that half is handled by RangeForcingDataSource above.
      */
     private val REQUEST_HEADERS: Map<String, String> = mapOf(
         "User-Agent" to BiliClient.USER_AGENT,
