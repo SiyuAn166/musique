@@ -86,12 +86,14 @@ class DownloadViewModelTest {
     ) : SearchRepository {
         var fetchDetailCalls = 0
         var fetchPlayUrlCalls = 0
+        var fetchDetailError: Exception? = null
         val fetchPlayUrlPreferences = mutableListOf<AudioQuality>()
 
         override suspend fun search(query: String) = emptyList<Track>()
 
         override suspend fun fetchDetail(track: Track): DetailedTrack {
             fetchDetailCalls++
+            fetchDetailError?.let { throw it }
             // Fills an empty cid, like the real details call.
             val filled = if (track.cid.isEmpty()) track.copy(cid = "999") else track
             return DetailedTrack(filled, listOf(filled))
@@ -582,6 +584,79 @@ class DownloadViewModelTest {
             assertEquals(1, engine.playCalls.size)
             assertTrue(engine.playCalls.single().first.startsWith("https://"))
             assertEquals(1, repository.fetchPlayUrlCalls)
+        }
+
+    @Test
+    fun `play of a whole-video entry uses the downloaded file even when the video is gone`() =
+        runTest(testDispatcher) {
+            val downloaded = track("BV1a", "111")
+            val record = record(downloaded, 30280)
+            seedFile(record)
+            val repository = DownloadRepository()
+            // The author deleted the video: the details call
+            // fails, and playback must not depend on it.
+            repository.fetchDetailError = IOException("deleted")
+            val engine = FakePlayerEngine()
+            val vm = viewModel(
+                engine,
+                repository,
+                InMemoryDownloadStore(listOf(record)),
+                WritingDownloader(),
+            )
+            advanceUntilIdle()
+
+            // The playlist row names the whole video, no part.
+            vm.play(track("BV1a", ""))
+            advanceUntilIdle()
+
+            assertEquals(1, engine.playCalls.size)
+            assertTrue(engine.playCalls.single().first.endsWith("BV1a_111_30280.m4a"))
+            assertEquals(0, repository.fetchPlayUrlCalls)
+            assertEquals("111", vm.currentTrack.value?.cid)
+            assertTrue(vm.playerState.value !is PlayerUiState.Error)
+        }
+
+    @Test
+    fun `play of a whole-video entry picks the earliest downloaded part`() =
+        runTest(testDispatcher) {
+            val later = record(track("BV1a", "111"), 30280)
+            val earlier = record(track("BV1a", "222"), 30280)
+                .copy(downloadedAtMs = 500L)
+            seedFile(later)
+            seedFile(earlier)
+            val engine = FakePlayerEngine()
+            val vm = viewModel(
+                engine,
+                DownloadRepository(),
+                InMemoryDownloadStore(listOf(later, earlier)),
+                WritingDownloader(),
+            )
+            advanceUntilIdle()
+
+            vm.play(track("BV1a", ""))
+            advanceUntilIdle()
+
+            assertTrue(engine.playCalls.single().first.endsWith("BV1a_222_30280.m4a"))
+            assertEquals("222", vm.currentTrack.value?.cid)
+        }
+
+    @Test
+    fun `play of a whole-video entry with only a stale download resolves over the network`() =
+        runTest(testDispatcher) {
+            val stale = record(track("BV1a", "111"), 30280)
+            val store = InMemoryDownloadStore(listOf(stale))
+            val repository = DownloadRepository()
+            val engine = FakePlayerEngine()
+            val vm = viewModel(engine, repository, store, WritingDownloader())
+            advanceUntilIdle()
+
+            vm.play(track("BV1a", ""))
+            advanceUntilIdle()
+
+            assertEquals(1, engine.playCalls.size)
+            assertTrue(engine.playCalls.single().first.startsWith("https://"))
+            assertEquals(1, repository.fetchPlayUrlCalls)
+            assertTrue(vm.downloadRecords.value.isEmpty())
         }
 
     @Test

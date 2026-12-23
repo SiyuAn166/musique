@@ -1070,18 +1070,35 @@ class SearchViewModel(
             try {
                 var current = track
                 if (current.cid.isEmpty()) {
-                    val detailed = repository.fetchDetail(current)
-                    if (intent != playIntent) return@launch
-                    // The search list keeps the video-level row:
-                    // the detailed form (first part's cid and
-                    // duration) belongs to the playing track
-                    // only, never back in the list, or a
-                    // collection row would turn into its first
-                    // song after playing.
-                    _currentParts.value = detailed.parts
-                    partsKnownForVideoId = current.id
-                    current = detailed.track
-                    _currentTrack.value = current
+                    // A downloaded file for this video wins
+                    // before any network call: the entry names
+                    // the whole video, so the downloaded part
+                    // is what plays, and a video the author has
+                    // since deleted still plays from disk
+                    // instead of failing the details call and
+                    // stopping playback. Parts are learned in
+                    // the background below, as for any
+                    // cid-filled track.
+                    val downloaded = downloadedTrackFor(current.id)
+                    if (downloaded != null) {
+                        current = downloaded.copy(
+                            cover = downloaded.cover.ifEmpty { current.cover },
+                        )
+                        _currentTrack.value = current
+                    } else {
+                        val detailed = repository.fetchDetail(current)
+                        if (intent != playIntent) return@launch
+                        // The search list keeps the video-level row:
+                        // the detailed form (first part's cid and
+                        // duration) belongs to the playing track
+                        // only, never back in the list, or a
+                        // collection row would turn into its first
+                        // song after playing.
+                        _currentParts.value = detailed.parts
+                        partsKnownForVideoId = current.id
+                        current = detailed.track
+                        _currentTrack.value = current
+                    }
                 }
                 // A downloaded file wins over the network: the
                 // current-quality file first, then any downloaded
@@ -1764,15 +1781,14 @@ class SearchViewModel(
     }
 
     /**
-     * The downloaded file to play for [track]: the record matching
-     * the current quality preference's target stream id when the
-     * preference names one, else the highest downloaded quality.
-     * Records whose file is gone are dropped (and persisted away)
-     * instead of ever being handed to the engine.
+     * The records from [records] whose file is still on disk.
+     * Stale records are dropped (and persisted away) instead of
+     * ever being handed to the engine.
      */
-    private fun findLocalFile(track: Track): DownloadRecord? {
-        val records = _downloadRecords.value.filter { it.track.key == track.key }
-        if (records.isEmpty()) return null
+    private fun presentDownloadRecords(
+        records: List<DownloadRecord>,
+        logLabel: String,
+    ): List<DownloadRecord> {
         val present = records.filter { File(downloadsDir, it.fileName).exists() }
         val stale = records.filter { it !in present }
         if (stale.isNotEmpty()) {
@@ -1781,9 +1797,36 @@ class SearchViewModel(
             persistDownloadRecords(updated)
             logger.i(
                 DOWNLOAD_TAG,
-                "stale download records dropped count=${stale.size} key=${track.key}",
+                "stale download records dropped count=${stale.size} $logLabel",
             )
         }
+        return present
+    }
+
+    /**
+     * The downloaded track to play for a whole-video entry of
+     * [videoId]: the earliest downloaded part whose file is
+     * present, or null when nothing usable is downloaded. The
+     * entry names no part, so the part downloaded first is the
+     * one that plays; quality ranking for that part happens in
+     * [findLocalFile].
+     */
+    private fun downloadedTrackFor(videoId: String): Track? {
+        val records = _downloadRecords.value.filter { it.track.id == videoId }
+        if (records.isEmpty()) return null
+        val present = presentDownloadRecords(records, "bvid=$videoId")
+        return present.minByOrNull { it.downloadedAtMs }?.track
+    }
+
+    /**
+     * The downloaded file to play for [track]: the record matching
+     * the current quality preference's target stream id when the
+     * preference names one, else the highest downloaded quality.
+     */
+    private fun findLocalFile(track: Track): DownloadRecord? {
+        val records = _downloadRecords.value.filter { it.track.key == track.key }
+        if (records.isEmpty()) return null
+        val present = presentDownloadRecords(records, "key=${track.key}")
         if (present.isEmpty()) return null
         val preference = _qualityPreference.value
         if (preference != AudioQuality.BEST) {

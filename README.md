@@ -58,7 +58,9 @@ Anonymous, no login, no search history, no playback history, no lyrics.
   file.
 - **Downloads**: app-private files, one file per song at the
   current quality preference. Playback checks the downloaded
-  file before going to the network. Downloads run in the
+  file before going to the network, including for whole-video
+  playlist entries, so a downloaded song still plays after
+  the uploader deletes the video. Downloads run in the
   ViewModel scope, so leaving the player page or switching tabs
   does not stop one; killing the app ends it (no foreground
   service, no resume, no retry).
