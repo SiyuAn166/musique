@@ -47,6 +47,7 @@ import com.siyu.musique.model.Track
 import com.siyu.musique.player.NoOpPlayerEngine
 import com.siyu.musique.player.PlaybackControls
 import com.siyu.musique.player.PlaybackControlsRegistry
+import com.siyu.musique.player.ShuffleDeck
 import com.siyu.musique.player.PlaybackError
 import com.siyu.musique.player.PlayerEngine
 import com.siyu.musique.player.PlayerMediaMetadata
@@ -495,13 +496,13 @@ class SearchViewModel(
     private var partsKnownForVideoId: String? = null
 
     /**
-     * Tracks played before the current one, newest last, recorded
-     * only while shuffling: previous in shuffle mode walks back
-     * through this instead of the queue order. Cleared whenever a
-     * new queue is adopted, so it never points at another list's
-     * tracks. Capped, so endless skipping cannot grow it forever.
+     * The shuffle order for the current queue: rounds that cover
+     * every track once before any repeats, plus the walk-back
+     * history previous uses. Reset whenever a new queue is
+     * adopted, a track is tapped, or shuffle is switched on, so
+     * it never points at another list's tracks. See [ShuffleDeck].
      */
-    private val shuffleHistory: ArrayDeque<Track> = ArrayDeque()
+    private val shuffleDeck: ShuffleDeck = ShuffleDeck(random)
 
     private var playJob: Job? = null
     private var loadMoreJob: Job? = null
@@ -855,14 +856,15 @@ class SearchViewModel(
         }
         updateQueue(playlist.tracks)
         queueFromSearchQuery = null
-        shuffleHistory.clear()
+        shuffleDeck.reset(track)
         playAt(track, startPositionMs = 0L, resumePlaying = true)
     }
 
     /**
      * Play [track] from the queue sheet: the track must already be
-     * in the queue, which is left untouched. Tapping the loaded
-     * track is a no-op, same as [play].
+     * in the queue, which is left untouched. The shuffle round
+     * restarts at the tapped track, same as a tap anywhere else.
+     * Tapping the loaded track is a no-op, same as [play].
      */
     fun playFromQueue(track: Track) {
         logger.i(TAG, "play intent=${playIntent + 1} bvid=${track.id} cid=${track.cid} queue")
@@ -870,6 +872,7 @@ class SearchViewModel(
             logger.i(TAG, "play ignored: already current bvid=${track.id} cid=${track.cid}")
             return
         }
+        shuffleDeck.reset(track)
         playKeepingQueue(track)
     }
 
@@ -962,7 +965,7 @@ class SearchViewModel(
         if (state.tracks.any { it.id == track.id }) {
             updateQueue(state.tracks)
             queueFromSearchQuery = state.query
-            shuffleHistory.clear()
+            shuffleDeck.reset(track)
         }
     }
 
@@ -971,8 +974,9 @@ class SearchViewModel(
      * Only when the queue came from this exact query: a playlist
      * queue, or a queue from another query never grows. Tracks already in the queue (a re-run of the same
      * query) are skipped, so the queue never holds a video twice.
-     * The shuffle history is untouched: growing the queue only
-     * adds candidates, it never invalidates what already played.
+     * The shuffle deck is untouched: appended tracks join the
+     * current round's pool on the next draw, so the round covers
+     * them too before it ends.
      */
     private fun extendSearchQueue(tracks: List<Track>, query: String) {
         if (queueFromSearchQuery != query) return
@@ -1319,9 +1323,18 @@ class SearchViewModel(
         persistPlaybackMode()
     }
 
-    /** Toggles shuffle and persists it. The queue order is untouched. */
+    /**
+     * Toggles shuffle and persists it. The queue order is
+     * untouched. Switching on starts a fresh shuffle round at
+     * the current track; switching off drops the deck.
+     */
     fun toggleShuffle() {
         _shuffleEnabled.value = !_shuffleEnabled.value
+        if (_shuffleEnabled.value) {
+            _currentTrack.value?.let { shuffleDeck.reset(it) }
+        } else {
+            shuffleDeck.clear()
+        }
         logger.i(TAG, "shuffle ${_shuffleEnabled.value}")
         persistPlaybackMode()
     }
@@ -1338,9 +1351,9 @@ class SearchViewModel(
 
     /**
      * The track a next press (or auto-advance) should play. With
-     * shuffle on, a random queue member other than the current
-     * track, and the current track is pushed onto the shuffle
-     * history so previous can walk back; shuffle never walks
+     * shuffle on, the next card of the shuffle deck: rounds that
+     * cover every queue track once before any repeats, previous
+     * walking back through what played; shuffle never walks
      * parts. Otherwise, when the current track is a part with a
      * later part in its video, the next part, unless the current
      * track came from a queue entry that names that part: such
@@ -1354,10 +1367,7 @@ class SearchViewModel(
         val current = _currentTrack.value ?: return null
         if (currentQueue.isEmpty()) return null
         if (_shuffleEnabled.value) {
-            val candidates = currentQueue.filter { it.key != current.key }
-            if (shuffleHistory.size >= SHUFFLE_HISTORY_LIMIT) shuffleHistory.removeFirst()
-            shuffleHistory.addLast(current)
-            return candidates.ifEmpty { listOf(current) }.random(random)
+            return shuffleDeck.next(currentQueue, current)
         }
         val partIndex = currentPartIndex()
         if (partIndex >= 0 && partIndex + 1 < _currentParts.value.size) {
@@ -1370,21 +1380,23 @@ class SearchViewModel(
     }
 
     /**
-     * The track a previous press should play. With shuffle on and a
-     * non-empty history, the most recently played track. Otherwise,
-     * when the current track is a part past the first in its video,
-     * the previous part, unless the current track came from a
-     * queue entry that names that part: such an entry is one song,
-     * and previous moves to the previous queue item instead of
-     * walking the collection. Else the previous track in queue
-     * order, wrapping to the last when repeat-all is on; null at
-     * the start of the queue with repeat off. Part walking is
+     * The track a previous press should play. With shuffle on,
+     * the previous card of the shuffle deck, walking back
+     * through what played; at the deck's start it falls through
+     * to sequential previous. Otherwise, when the current track
+     * is a part past the first in its video, the previous part,
+     * unless the current track came from a queue entry that
+     * names that part: such an entry is one song, and previous
+     * moves to the previous queue item instead of walking the
+     * collection. Else the previous track in queue order,
+     * wrapping to the last when repeat-all is on; null at the
+     * start of the queue with repeat off. Part walking is
      * sequential only: shuffle never walks parts, even with an
-     * empty history.
+     * empty deck.
      */
     private fun pickPreviousTrack(): Track? {
-        if (_shuffleEnabled.value && shuffleHistory.isNotEmpty()) {
-            return shuffleHistory.removeLast()
+        if (_shuffleEnabled.value) {
+            shuffleDeck.previous()?.let { return it }
         }
         if (!_shuffleEnabled.value) {
             val partIndex = currentPartIndex()
@@ -2191,9 +2203,6 @@ class SearchViewModel(
 
         /** Progress polling cadence while playing. */
         const val PROGRESS_POLL_INTERVAL_MS: Long = 500L
-
-        /** Cap on the shuffle history, so endless skipping cannot grow it forever. */
-        private const val SHUFFLE_HISTORY_LIMIT = 50
 
         /**
          * How close to the end of a search queue playback must get

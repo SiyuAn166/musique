@@ -32,9 +32,13 @@ Anonymous, no login, no search history, no playback history, no lyrics.
   out at 192K AAC; FLAC and Dolby need a Bilibili login plus VIP,
   which the app does not do.
 - **Repeat and shuffle**: repeat OFF / ALL / ONE plus shuffle,
-  all persisted. Shuffle picks a random queue member other than
-  the current track on every advance; previous walks a short
-  history of what played. Shuffle never walks into a video's parts.
+  all persisted. Shuffle plays the queue in rounds: a random
+  order covering every track once before any of them repeats,
+  then a fresh round (the track that ended a round never opens
+  the next one). Previous walks back through what played, and
+  next replays forward before drawing. Shuffle never walks
+  into a video's parts, and rounds keep coming whatever the
+  repeat mode.
 - **Queue**: the player queue sheet shows a video's parts as a
   tree under the whole-video row only. Next, previous, and
   auto-advance walk the parts of a whole-video entry, then

@@ -32,9 +32,9 @@ import org.junit.Test
 
 /**
  * Playback modes: sequential stops at the ends, repeat-all wraps,
- * repeat-one replays in place on track end, shuffle picks another
- * queue member and previous walks back through the shuffle
- * history, and the mode persists across ViewModels.
+ * repeat-one replays in place on track end, shuffle plays rounds
+ * that cover the queue before repeating and previous walks back
+ * through what played, and the mode persists across ViewModels.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class PlaybackModesTest {
@@ -234,7 +234,7 @@ class PlaybackModesTest {
     }
 
     @Test
-    fun `a new queue clears the shuffle history`() = runTest(testDispatcher) {
+    fun `a new queue restarts the shuffle round`() = runTest(testDispatcher) {
         val engine = FakePlayerEngine()
         val vm = threeTrackViewModel(engine)
         vm.toggleShuffle()
@@ -244,12 +244,12 @@ class PlaybackModesTest {
         advanceUntilIdle()
         vm.playNext()
         advanceUntilIdle()
-        // Playing another track adopts the queue again, clearing history.
+        // Playing another track adopts the queue again, restarting the round.
         vm.play(trackC)
         advanceUntilIdle()
         vm.playPrevious()
         advanceUntilIdle()
-        // Sequential previous of C is B; stale history would have given A.
+        // Sequential previous of C is B; a stale deck would have given A.
         assertEquals("B", vm.currentTrack.value?.title)
     }
 

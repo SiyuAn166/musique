@@ -19,7 +19,10 @@ import com.siyu.musique.R
  * ViewModel through [PlaybackControlsRegistry], which stays
  * the single owner of queue and playback state; the player
  * itself holds one item at a time and knows nothing about the
- * queue.
+ * queue. The session therefore wraps the player in a
+ * [QueueForwardingPlayer], which advertises skip commands the
+ * one-item player would otherwise hide from the system
+ * session, so Bluetooth next/previous gestures reach the app.
  *
  * The session is added to the service explicitly in [onCreate]:
  * the service only runs its foreground notification machinery
@@ -68,7 +71,7 @@ class PlaybackService : MediaSessionService() {
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        return MediaSession.Builder(this, PlayerHolder.player(this))
+        return MediaSession.Builder(this, QueueForwardingPlayer(PlayerHolder.player(this)))
             .setSessionActivity(sessionActivity)
             .setCallback(SessionCallback())
             .build()
