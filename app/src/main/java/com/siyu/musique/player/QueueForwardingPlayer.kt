@@ -35,6 +35,8 @@ class QueueForwardingPlayer(player: Player) : ForwardingPlayer(player) {
             .addAll(super.getAvailableCommands())
             .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
             .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+            .add(Player.COMMAND_SEEK_TO_NEXT)
+            .add(Player.COMMAND_SEEK_TO_PREVIOUS)
             .build()
 
     override fun seekToNextMediaItem() {
@@ -45,5 +47,21 @@ class QueueForwardingPlayer(player: Player) : ForwardingPlayer(player) {
     override fun seekToPreviousMediaItem() {
         val handler = PlaybackControlsRegistry.handler
         if (handler != null) handler.onPreviousRequested() else super.seekToPreviousMediaItem()
+    }
+
+    // Media3 prefers the plain seek-to-next/previous commands
+    // over the media-item forms when the player advertises
+    // them, and ExoPlayer advertises seek-to-previous even for
+    // a single item (where it means restart). Route both to
+    // the queue as well, so no path can turn a previous press
+    // into a restart behind the ViewModel's back.
+    override fun seekToNext() {
+        val handler = PlaybackControlsRegistry.handler
+        if (handler != null) handler.onNextRequested() else super.seekToNext()
+    }
+
+    override fun seekToPrevious() {
+        val handler = PlaybackControlsRegistry.handler
+        if (handler != null) handler.onPreviousRequested() else super.seekToPrevious()
     }
 }

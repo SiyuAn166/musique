@@ -121,13 +121,21 @@ class PlaybackService : MediaSessionService() {
             // The player holds one item at a time and the queue
             // lives in the ViewModel, so the player's own
             // available commands would hide next/previous from
-            // controllers. Grant them explicitly.
+            // controllers. Grant them explicitly, in both the
+            // media-item and plain forms: Media3 prefers the
+            // plain SEEK_TO_NEXT/PREVIOUS commands when the
+            // player advertises them, and ExoPlayer advertises
+            // SEEK_TO_PREVIOUS even for a single item, so
+            // granting only the media-item forms would let
+            // previous slip past the ViewModel as a restart.
             val playerCommands = Player.Commands.Builder()
                 .addAllReadOnlyCommands()
                 .add(Player.COMMAND_PLAY_PAUSE)
                 .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
                 .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
                 .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                .add(Player.COMMAND_SEEK_TO_NEXT)
+                .add(Player.COMMAND_SEEK_TO_PREVIOUS)
                 .build()
             return MediaSession.ConnectionResult.accept(
                 SessionCommands.EMPTY,
@@ -196,11 +204,13 @@ class PlaybackService : MediaSessionService() {
                     handler.onToggleRequested()
                     Player.COMMAND_INVALID
                 }
-                Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> {
+                Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+                Player.COMMAND_SEEK_TO_NEXT -> {
                     handler.onNextRequested()
                     Player.COMMAND_INVALID
                 }
-                Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> {
+                Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                Player.COMMAND_SEEK_TO_PREVIOUS -> {
                     handler.onPreviousRequested()
                     Player.COMMAND_INVALID
                 }
