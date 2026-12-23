@@ -2,6 +2,8 @@ package com.siyu.musique.player
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.os.Build
+import android.view.KeyEvent
 import androidx.media3.common.Player
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
@@ -9,6 +11,7 @@ import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommands
 import com.siyu.musique.MainActivity
 import com.siyu.musique.R
+import com.siyu.musique.core.logging.MusiqueLog
 
 /**
  * The background playback service: it owns the [MediaSession]
@@ -104,6 +107,9 @@ class PlaybackService : MediaSessionService() {
      * ViewModel reads back through its polling. With no live
      * ViewModel, play/pause and skipping fall through to the
      * player, so the loaded item still answers the notification.
+     * Headset next/previous media button events are answered
+     * directly in [onMediaButtonEvent], ahead of Media3's own
+     * translation.
      */
     private class SessionCallback : MediaSession.Callback {
 
@@ -111,6 +117,7 @@ class PlaybackService : MediaSessionService() {
             session: MediaSession,
             controller: MediaSession.ControllerInfo,
         ): MediaSession.ConnectionResult {
+            MusiqueLog.i(TAG, "controller connected package=${controller.packageName}")
             // The player holds one item at a time and the queue
             // lives in the ViewModel, so the player's own
             // available commands would hide next/previous from
@@ -128,11 +135,57 @@ class PlaybackService : MediaSessionService() {
             )
         }
 
+        /**
+         * Headset and Bluetooth buttons arrive here as media
+         * button events before Media3 translates them. Next and
+         * previous are handled directly, so they reach the
+         * ViewModel even if Media3's own translation drops them;
+         * everything else (play/pause included) returns false
+         * and keeps Media3's handling. Every event is logged:
+         * a double tap that produces no line never reached the
+         * app at all, which points upstream at the system or
+         * the Bluetooth device.
+         */
+        override fun onMediaButtonEvent(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            intent: Intent,
+        ): Boolean {
+            val keyEvent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra<KeyEvent>(Intent.EXTRA_KEY_EVENT)
+            }
+            MusiqueLog.i(
+                TAG,
+                "media button keyCode=${keyEvent?.keyCode} action=${keyEvent?.action} " +
+                    "package=${controller.packageName}",
+            )
+            if (keyEvent?.action != KeyEvent.ACTION_DOWN) return false
+            val handler = PlaybackControlsRegistry.handler ?: return false
+            return when (keyEvent.keyCode) {
+                KeyEvent.KEYCODE_MEDIA_NEXT -> {
+                    handler.onNextRequested()
+                    true
+                }
+                KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
+                    handler.onPreviousRequested()
+                    true
+                }
+                else -> false
+            }
+        }
+
         override fun onPlayerCommandRequest(
             session: MediaSession,
             controller: MediaSession.ControllerInfo,
             playerCommand: Int,
         ): Int {
+            MusiqueLog.i(
+                TAG,
+                "player command=$playerCommand package=${controller.packageName}",
+            )
             when (playerCommand) {
                 Player.COMMAND_SET_REPEAT_MODE,
                 Player.COMMAND_SET_SHUFFLE_MODE -> return Player.COMMAND_INVALID
@@ -154,5 +207,9 @@ class PlaybackService : MediaSessionService() {
                 else -> playerCommand
             }
         }
+    }
+
+    private companion object {
+        const val TAG = "Session"
     }
 }
